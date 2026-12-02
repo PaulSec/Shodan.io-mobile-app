@@ -1,0 +1,74 @@
+name: iOS unsigned IPA
+
+on:
+  push:
+    tags:
+      - "*"
+  workflow_dispatch:
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    concurrency:
+      group: ios-unsigned-ipa-${{ github.ref }}
+      cancel-in-progress: false
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate native iOS project (Expo prebuild + pod install)
+        run: npx expo prebuild --platform ios --clean
+
+      - name: Build unsigned .app
+        run: |
+          WS="$(ls -d ios/*.xcworkspace | head -n1)"
+          SCHEME="$(basename "$WS" .xcworkspace)"
+          echo "Workspace: $WS  Scheme: $SCHEME"
+          xcodebuild \
+            -workspace "$WS" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package IPA
+        id: package
+        run: |
+          IPA_FILE="shodan-mobile-${GITHUB_REF_NAME//\//-}-unsigned.ipa"
+          APP="$(ls -d build/Build/Products/Release-iphoneos/*.app | head -n1)"
+          rm -rf Payload
+          mkdir Payload
+          cp -R "$APP" Payload/
+          zip -qry "$IPA_FILE" Payload
+          ls -lh "$IPA_FILE"
+          echo "ipa_file=$IPA_FILE" >> "$GITHUB_OUTPUT"
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ShodanMobile-unsigned-ipa
+          path: ${{ steps.package.outputs.ipa_file }}
+          if-no-files-found: error
+
+      - name: Attach IPA to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ steps.package.outputs.ipa_file }}
+          generate_release_notes: true
