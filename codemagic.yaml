@@ -1,0 +1,38 @@
+workflows:
+  ios-unsigned-ipa:
+    name: iOS unsigned IPA
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    environment:
+      node: 20
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Install npm dependencies
+        script: npm ci
+      - name: Generate native iOS project (Expo prebuild + pod install)
+        script: npx expo prebuild --platform ios --clean
+      - name: Build unsigned .app
+        script: |
+          WS="$(ls -d ios/*.xcworkspace | head -n1)"
+          SCHEME="$(basename "$WS" .xcworkspace)"
+          echo "Workspace: $WS  Scheme: $SCHEME"
+          xcodebuild \
+            -workspace "$WS" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build
+      - name: Package IPA
+        script: |
+          APP="$(ls -d build/Build/Products/Release-iphoneos/*.app | head -n1)"
+          rm -rf Payload ShodanMobile-unsigned.ipa
+          mkdir Payload
+          cp -R "$APP" Payload/
+          zip -qry ShodanMobile-unsigned.ipa Payload
+          ls -lh ShodanMobile-unsigned.ipa
+    artifacts:
+      - ShodanMobile-unsigned.ipa
