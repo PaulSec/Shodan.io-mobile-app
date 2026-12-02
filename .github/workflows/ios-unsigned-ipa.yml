@@ -1,0 +1,57 @@
+name: iOS unsigned IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ios-build]
+
+jobs:
+  build-ios:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate native iOS project (Expo prebuild + pod install)
+        run: npx expo prebuild --platform ios --clean
+
+      - name: Build unsigned .app
+        run: |
+          WS="$(ls -d ios/*.xcworkspace | head -n1)"
+          SCHEME="$(basename "$WS" .xcworkspace)"
+          echo "Workspace: $WS  Scheme: $SCHEME"
+          xcodebuild \
+            -workspace "$WS" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package IPA
+        run: |
+          APP="$(ls -d build/Build/Products/Release-iphoneos/*.app | head -n1)"
+          rm -rf Payload ShodanMobile-unsigned.ipa
+          mkdir Payload
+          cp -R "$APP" Payload/
+          zip -qry ShodanMobile-unsigned.ipa Payload
+          ls -lh ShodanMobile-unsigned.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: ShodanMobile-unsigned-ipa
+          path: ShodanMobile-unsigned.ipa
+          if-no-files-found: error
